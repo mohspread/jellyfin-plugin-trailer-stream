@@ -1,0 +1,20 @@
+<div id="trailerStreamPage" data-role="page" class="page type-interior pluginConfigurationPage" data-controller="__plugin/trailerstreamjs">
+  <div data-role="content"><div class="content-primary">
+    <h2>Trailer Stream</h2>
+    <p>YouTube’s terms do not permit this kind of access. Enabling streaming gives every logged-in user access to public YouTube videos by ID.</p>
+    <p>Update now downloads yt-dlp and Deno (QuickJS-NG on musl) from GitHub and runs them on this server. When enabled, the plugin checks weekly.</p>
+    <form id="tsForm">
+      <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="tsEnabled"><span>Enable streaming</span></label></div>
+      <div class="inputContainer">
+        <input is="emby-input" id="tsPath" type="text" label="Custom yt-dlp path (optional)">
+        <div class="fieldDescription">Only use a trusted absolute server path. Custom programs run as Jellyfin without download verification. Leave blank for managed updates.</div>
+      </div>
+      <button is="emby-button" class="raised button-submit block" type="submit">Save</button>
+    </form>
+    <h3>Installed tools</h3>
+    <p id="tsStatus" role="status"></p>
+    <p id="tsLast"></p>
+    <button is="emby-button" id="tsUpdate" class="raised" type="button">Update now</button>
+    <p>Save first, then update to install tools or apply a path change.</p>
+  </div></div>
+</div>
