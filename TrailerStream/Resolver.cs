@@ -73,15 +73,34 @@ internal record Trailer(string Title, long DurationMs, Format[] Formats)
     }
 }
 
+internal enum Failure { Other, Login, Bot, Age }
+
 /// <summary>A tool failure with a message that is safe to show to administrators.</summary>
-internal sealed class ToolException(string message) : Exception(message);
+internal sealed class ToolException(string message, Failure reason = Failure.Other) : Exception(message)
+{
+    public Failure Reason { get; } = reason;
+}
 
 internal static class Runner
 {
+    // A warning from a different player client is not the reason extraction failed.
+    internal static Failure Classify(string output)
+    {
+        var line = output.Split('\n').LastOrDefault(x => x.StartsWith("ERROR:", StringComparison.Ordinal));
+        if (line == null) return Failure.Other;
+        bool Has(string phrase) => line.Contains(phrase, StringComparison.OrdinalIgnoreCase);
+        if (Has("private") || Has("removed") || Has("requested format") || Has("unavailable in your country"))
+            return Failure.Other;
+        if (Has("age-verification") || Has("confirm your age") || Has("age-restricted") || Has("age restricted") || Has("age verification"))
+            return Failure.Age;
+        if (Has("not a bot") || Has("captcha challenge")) return Failure.Bot;
+        return Has("sign in") || Has("login required") || Has("login details are needed") ? Failure.Login : Failure.Other;
+    }
+
     // Links are removed because resolved addresses are private.
     internal static string Reason(string output)
     {
-        var line = output.Split('\n').LastOrDefault(x => x.StartsWith("ERROR:", StringComparison.Ordinal))?.Trim() ?? "Tool failed";
+        var line = output.Split('\n').LastOrDefault(x => x.StartsWith("ERROR:", StringComparison.Ordinal))?.Trim() ?? "Trailer extraction failed";
         line = Regex.Replace(line, @"https?://\S+", "[link]");
         return line.Length > 300 ? line[..300] : line;
     }
@@ -123,8 +142,13 @@ internal static class Runner
             var message = await drain;
             if (process.ExitCode != 0)
             {
-                throw new ToolException(message.Contains("Sign in", StringComparison.OrdinalIgnoreCase) || message.Contains("not a bot", StringComparison.OrdinalIgnoreCase)
-                    ? "YouTube asked this server to sign in or prove it is not a bot" : Reason(message));
+                bool account = args.Contains("--cookies");
+                var reason = account && message.Contains("The provided YouTube account cookies are no longer valid")
+                    ? Failure.Login : Classify(message);
+                throw new ToolException(reason != Failure.Other ?
+                    "YouTube requires sign-in" :
+                    // Output from a signed-in run could contain private values.
+                    account ? "Trailer extraction failed" : Reason(message), reason);
             }
             return output.ToString();
         }
@@ -140,62 +164,105 @@ internal static class Runner
     }
 }
 
-internal sealed class Resolver(Func<string, CancellationToken, Task<Trailer>> fetch)
+internal sealed class Resolver(Func<string, string?, CancellationToken, Task<Trailer>> fetch, Accounts? accounts, TimeProvider? clock = null)
 {
+    public Resolver(Func<string, CancellationToken, Task<Trailer>> fetch) : this((id, _, ct) => fetch(id, ct), null) { }
+
     sealed class Entry
     {
         public CancellationTokenSource Stop { get; } = new();
         public Task<Trailer> Work { get; set; } = null!;
+        public DateTimeOffset RetryAfter;
         public int Users;
+        public CancellationTokenRegistration Registration;
     }
 
-    readonly Dictionary<string, Entry> entries = new();
+    readonly Dictionary<(string Id, Account? Account), Entry> entries = new();
     static readonly SemaphoreSlim Slots = new(2);
     public static bool Valid(string id) => Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{11}\z");
 
-    public static async Task<Trailer> Extract(Toolset tools, string id, CancellationToken ct)
+    public static async Task<Trailer> Extract(Toolset tools, string id, CancellationToken ct, string? cookies = null)
     {
         if (!Valid(id)) throw new ArgumentException();
         return Trailer.Parse(await Runner.Run(tools.Yt, ["--ignore-config", "--no-plugin-dirs",
             "--no-remote-components", "--no-cache-dir", "--no-playlist", "-J", "--no-js-runtimes",
             "--js-runtimes", tools.Runtime + ":" + tools.Js, "--retries", "0", "--extractor-retries", "0",
+            .. cookies == null ? Array.Empty<string>() : new[] { "--cookies", cookies },
             "--", "https://www.youtube.com/watch?v=" + id], ct));
     }
 
-    async Task<Trailer> Load(string id, CancellationToken ct)
+    DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
+
+    async Task<Trailer> Load(string id, Account? account, Entry entry)
     {
+        var ct = entry.Stop.Token;
         await Slots.WaitAsync(ct);
-        try { return await fetch(id, ct); }
+        try
+        {
+            return account == null ? await fetch(id, null, ct) :
+                await accounts!.Run(account, (file, token) => fetch(id, file, token), ct);
+        }
+        catch (ToolException e) when (account == null && e.Reason != Failure.Other)
+        {
+            entry.RetryAfter = Now.AddMinutes(10);
+            throw;
+        }
         finally { Slots.Release(); }
     }
 
-    public async Task<Trailer> Get(string id, CancellationToken ct, Trailer? stale = null)
+    public async Task<Trailer> Get(string id, CancellationToken ct, Trailer? stale = null, Account? account = null)
     {
         if (!Valid(id)) throw new ArgumentException();
+        ct.ThrowIfCancellationRequested();
+        var key = (id, account);
         Entry entry;
         lock (entries)
         {
-            if (!entries.TryGetValue(id, out entry!) || entry.Stop.IsCancellationRequested ||
-                (entry.Work.IsCompleted && (!entry.Work.IsCompletedSuccessfully ||
+            account?.Revoked.ThrowIfCancellationRequested();
+            if (!entries.TryGetValue(key, out entry!) || entry.Stop.IsCancellationRequested ||
+                (entry.Work.IsCompleted && (!entry.Work.IsCompletedSuccessfully ? Now >= entry.RetryAfter :
                  ReferenceEquals(stale, entry.Work.Result) || entry.Work.Result.Formats.Length == 0 ||
                  entry.Work.Result.Formats.Any(f => f.Expires <= DateTimeOffset.UtcNow.AddMinutes(2)))))
             {
+                entry?.Registration.Unregister();
                 if (entries.Count >= 128)
                 {
                     var old = entries.FirstOrDefault(p => p.Value.Work.IsCompleted);
-                    if (old.Key == null) throw new InvalidOperationException();
+                    if (old.Value == null) throw new InvalidOperationException();
+                    old.Value.Registration.Unregister();
                     entries.Remove(old.Key);
                 }
-                entries[id] = entry = new();
-                entry.Work = Load(id, entry.Stop.Token);
+                entries[key] = entry = new();
+                entry.Work = Load(id, account, entry);
+                if (account != null)
+                    entry.Registration = account.Revoked.Register(() =>
+                    {
+                        lock (entries)
+                        {
+                            if (entries.GetValueOrDefault(key) == entry) entries.Remove(key);
+                            entry.Stop.Cancel();
+                        }
+                    });
             }
             entry.Users++;
         }
-        try { return await entry.Work.WaitAsync(ct); }
+        try
+        {
+            var result = await entry.Work.WaitAsync(ct);
+            account?.Revoked.ThrowIfCancellationRequested();
+            return result;
+        }
         finally
         {
+            bool stopping;
             lock (entries)
-                if (--entry.Users == 0 && !entry.Work.IsCompleted) entry.Stop.Cancel();
+            {
+                stopping = --entry.Users == 0 && !entry.Work.IsCompleted;
+                if (stopping) entry.Stop.Cancel();
+            }
+            // The last signed-in caller waits for process termination and private file cleanup.
+            if (stopping && account != null)
+                await ((Task)entry.Work).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 }

@@ -8,12 +8,28 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.1.0.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/mohspread/jellyfin-plugin-trailer-stream/main/TrailerStream_1.1.0.0.zip",
+        "checksum": "9302b2e6bfe8a1f164075e022ad55efa",
+        "timestamp": "2027-01-01T01:00:12Z",
+        "changelog": "For Jellyfin 12.0.0 and later."
+      },
+      {
         "version": "1.0.0.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://raw.githubusercontent.com/mohspread/jellyfin-plugin-trailer-stream/main/TrailerStream_1.0.0.0.zip",
         "checksum": "48e2016a8280346b8d7721e363665480",
         "timestamp": "2026-12-31T22:53:04Z",
         "changelog": "Initial release."
+      },
+      {
+        "version": "0.9.1.0",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/mohspread/jellyfin-plugin-trailer-stream/main/TrailerStream_0.9.1.0.zip",
+        "checksum": "4a53e996d1305601954339a1bb7e4c19",
+        "timestamp": "2027-01-01T01:00:11Z",
+        "changelog": "For Jellyfin 10.11.0 and later."
       },
       {
         "version": "0.9.0.0",

@@ -22,9 +22,9 @@ internal sealed class Proxy(HttpClient client)
     }
 
     const int Chunk = 4 * 1024 * 1024;
-    public async Task Stream(HttpContext context, Format format, Func<Task<Format>> refresh)
+    public async Task Stream(HttpContext context, Format format, Func<Task<Format>> refresh, CancellationToken? cancellation = null)
     {
-        var ct = context.RequestAborted;
+        var ct = cancellation ?? context.RequestAborted;
         var output = context.Response;
         var header = context.Request.Headers.Range.ToString();
         output.Headers.AcceptRanges = "bytes";

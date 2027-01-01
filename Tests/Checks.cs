@@ -5,6 +5,7 @@ using System.Text.Json;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using TrailerStream;
 
 public class Checks
@@ -109,8 +110,11 @@ public class Checks
     {
         var type = typeof(TrailerStreamController);
         Assert.NotNull(type.GetCustomAttribute<AuthorizeAttribute>());
-        foreach (var method in type.GetMethods())
-            Assert.Null(method.GetCustomAttribute<AllowAnonymousAttribute>());
+        var routes = type.GetMethods().Where(m => m.IsDefined(typeof(AllowAnonymousAttribute)))
+            .Select(m => m.GetCustomAttribute<HttpGetAttribute>()!.Template).Order();
+        Assert.Equal(["connect", "page.css", "page.js"], routes);
+        foreach (var route in type.GetMethods().SelectMany(m => m.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>()))
+            Assert.NotEqual(11, route.Template!.Length);
         foreach (var name in new[] { "Status", "Update" })
             Assert.Equal(Policies.RequiresElevation, type.GetMethod(name)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy);
     }
@@ -227,10 +231,10 @@ public class Checks
     [Fact]
     public void FailureReasonsHideLinks()
     {
-        var text = Runner.Reason("WARNING: x\nERROR: failed https://r1.googlevideo.com/secret?sig=1 now\n");
-        Assert.Equal("ERROR: failed [link] now", text);
-        Assert.Equal("Tool failed", Runner.Reason("noise"));
-        Assert.Equal(text, TrailerStreamController.Describe(new ToolException(text)));
+        Assert.Equal("ERROR: failed [link] now",
+            Runner.Reason("WARNING: x\nERROR: failed https://r1.googlevideo.com/secret?sig=1 now\n"));
+        Assert.Equal("Trailer extraction failed", Runner.Reason("noise"));
+        Assert.Equal(Failure.Other, Runner.Classify("WARNING: Sign in\nERROR: failed https://r1.googlevideo.com/secret?sig=1 now\n"));
         Assert.DoesNotContain("secret", TrailerStreamController.Describe(new Exception("secret")));
     }
 }

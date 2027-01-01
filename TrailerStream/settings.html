@@ -5,12 +5,23 @@
     <p>Update now downloads yt-dlp and Deno (QuickJS-NG on musl) from GitHub and runs them on this server. When enabled, the plugin checks weekly.</p>
     <form id="tsForm">
       <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="tsEnabled"><span>Enable streaming</span></label></div>
+      <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="tsAllow"><span>Allow YouTube accounts (experimental)</span></label></div>
+      <p>Cookies are stored unencrypted on this server. Turning this off stops use immediately but leaves files until removed.</p>
       <div class="inputContainer">
         <input is="emby-input" id="tsPath" type="text" label="Custom yt-dlp path (optional)">
         <div class="fieldDescription">Only use a trusted absolute server path. Custom programs run as Jellyfin without download verification. Leave blank for managed updates.</div>
       </div>
       <button is="emby-button" class="raised button-submit block" type="submit">Save</button>
     </form>
+    <h3>My YouTube account (experimental)</h3>
+    <p>Save settings first. This controls only your signed-in Jellyfin user. Upload a Netscape cookies.txt file (256 KiB maximum) over HTTPS.</p>
+    <p>Share this link so other users can manage their own accounts <a id="tsLink" rel="noreferrer noopener" target="_blank"></a></p>
+    <p><strong>It's recommended to use a spare Google account.</strong> YouTube may block accounts used this way, and its terms do not permit it.</p>
+    <p id="tsWarning" hidden>Your password and cookies travel unencrypted on this network. Use HTTPS if possible.</p>
+    <p id="tsAccount" role="status"></p>
+    <input id="tsFile" type="file" accept=".txt" aria-label="cookies.txt" disabled>
+    <button is="emby-button" class="raised" type="button" id="tsConnect" disabled>Connect</button>
+    <button is="emby-button" class="raised" type="button" id="tsRemove" disabled>Remove</button>
     <h3>Installed tools</h3>
     <p id="tsStatus" role="status"></p>
     <p id="tsLast"></p>

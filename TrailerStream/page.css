@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
+main { max-width: 37rem; margin: 4vh auto; padding: 0 1rem; overflow-wrap: anywhere; }
+h1, h2 { line-height: 1.2; }
+input, button { font: inherit; padding: .6rem; border: 1px solid; border-radius: .4rem; }
+input { display: block; box-sizing: border-box; width: 100%; margin: .3rem 0 1rem; }
+button { cursor: pointer; padding-inline: 1.25rem; }
+button:disabled { cursor: default; }
+#login button, #connect { background: #075985; color: white; }
+li { margin-bottom: .5rem; }
+#warning, #message:not(:empty) { border-left: .3rem solid #e99416; padding-left: .8rem; }

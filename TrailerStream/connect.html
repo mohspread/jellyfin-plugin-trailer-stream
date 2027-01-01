@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect YouTube · Trailer Stream</title>
+  <link rel="stylesheet" href="page.css">
+  <script defer src="page.js"></script>
+</head>
+<body>
+<main>
+  <h1>Connect YouTube</h1>
+  <p>Trailer Stream tries each trailer without signing in first. It uses your account only for sign-in, bot or age checks.</p>
+  <p id="warning" hidden><strong>Your password and cookies travel unencrypted on this network. Use HTTPS if possible.</strong></p>
+  <form id="login" method="post" autocomplete="off">
+    <label>Jellyfin username <input id="username" autocomplete="username" required></label>
+    <label>Jellyfin password <input id="password" type="password" autocomplete="off"></label>
+    <button>Sign in</button>
+  </form>
+  <p id="message" role="alert"></p>
+  <section id="account" hidden>
+    <h2 id="status" role="status"></h2>
+    <p id="result"></p>
+    <div id="upload" hidden>
+      <p><strong>It's recommended to use a spare Google account.</strong> YouTube may block accounts used this way, and its terms do not permit it.</p>
+      <p>The account must be allowed to watch 18+ videos. The file works like a password and is stored unencrypted on this server. Only connect if you trust the administrator. If it stops working, repeat these steps.</p>
+      <ol>
+        <li>Open a private browser window and sign in to YouTube with the spare account.</li>
+        <li>In that same tab open https://www.youtube.com/robots.txt</li>
+        <li>Use a browser extension to export cookies for youtube.com as cookies.txt. See the <a href="https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies" rel="noreferrer noopener">yt-dlp export instructions</a>.</li>
+        <li>Close the private window and never use that session again.</li>
+        <li>Choose the file here and select Connect.</li>
+      </ol>
+      <label>cookies.txt (256 KiB maximum) <input id="file" type="file" accept=".txt"></label>
+      <button id="connect">Connect</button>
+    </div>
+    <p>Turning accounts off stops use immediately. The file stays until you remove it.</p>
+    <button id="remove">Remove</button>
+    <button id="logout">Sign out</button>
+  </section>
+</main>
+</body>
+</html>

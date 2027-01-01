@@ -8,7 +8,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace TrailerStream;
 
-internal record Session(Guid User, string Id, Trailer Trailer, Format Video, Format? Audio);
+internal record Session(Guid User, string Id, Trailer Trailer, Format Video, Format? Audio, Account? Account = null);
 
 internal sealed class Tickets(TimeSpan lifetime)
 {
@@ -16,11 +16,15 @@ internal sealed class Tickets(TimeSpan lifetime)
     public string Issue(Session session)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        cache.Set(token, session, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = lifetime });
+        var options = new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = lifetime };
+        if (session.Account != null)
+            options.AddExpirationToken(new Microsoft.Extensions.Primitives.CancellationChangeToken(session.Account.Revoked));
+        cache.Set(token, session, options);
         return token;
     }
     public Session? Lookup(Guid user, string id, string token) =>
-        cache.Get<Session>(token) is {} session && session.User == user && session.Id == id ? session : null;
+        cache.Get<Session>(token) is {} session && session.User == user && session.Id == id &&
+            session.Account?.Revoked.IsCancellationRequested != true ? session : null;
 }
 
 [ApiController, Authorize, Route("TrailerStream"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -30,6 +34,8 @@ public sealed class TrailerStreamController : ControllerBase
     static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     static Plugin Plugin => Plugin.Current;
     static volatile string lastResult = "No trailer requested since the server started";
+
+    internal static string LastResult => lastResult;
 
     static void Report(Exception error) => lastResult = DateTime.UtcNow.ToString("u") + " " + Describe(error);
 
@@ -43,6 +49,92 @@ public sealed class TrailerStreamController : ControllerBase
     };
 
     Guid Owner => Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var id) ? id : Guid.Empty;
+
+    readonly Accounts accounts;
+    readonly Resolver resolver;
+    readonly Proxy proxy;
+    readonly Func<bool> enabled;
+
+    public TrailerStreamController() : this(Plugin.Accounts, Plugin.Resolver, () => Plugin.Configuration.Enabled) { }
+    internal TrailerStreamController(Accounts accounts, Resolver resolver, Func<bool> enabled, Proxy? proxy = null)
+    {
+        this.accounts = accounts;
+        this.resolver = resolver;
+        this.enabled = enabled;
+        this.proxy = proxy ?? Proxy.Shared;
+    }
+
+    [AllowAnonymous, HttpGet("connect")]
+    public IActionResult ConnectPage() => Asset("connect.html", "text/html");
+
+    [AllowAnonymous, HttpGet("page.js")]
+    public IActionResult Script() => Asset("page.js", "text/javascript");
+
+    [AllowAnonymous, HttpGet("page.css")]
+    public IActionResult Style() => Asset("page.css", "text/css");
+
+    IActionResult Asset(string name, string type)
+    {
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; " +
+            "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        Response.Headers.CacheControl = "no-store";
+        return File(typeof(Plugin).Assembly.GetManifestResourceStream("TrailerStream." + name)!, type + "; charset=utf-8");
+    }
+
+    [HttpGet("result")]
+    public IActionResult AccountResult() => Owner == Guid.Empty ? Forbid() :
+        new JsonResult(new { result = accounts.Result(Owner) }, JsonOptions);
+
+    [HttpGet("account")]
+    public IActionResult AccountStatus()
+    {
+        if (Owner == Guid.Empty) return Forbid();
+        try
+        {
+            var (allowed, connected) = accounts.Status(Owner);
+            return new JsonResult(new { allowed, connected }, JsonOptions);
+        }
+        catch (IOException) { return StatusCode(500); }
+        catch (UnauthorizedAccessException) { return StatusCode(500); }
+    }
+
+    [HttpPut("account")]
+    public async Task<IActionResult> Connect(CancellationToken ct)
+    {
+        if (Owner == Guid.Empty) return Forbid();
+        try
+        {
+            if (!accounts.Allowed) return Forbid();
+            if (Request.ContentLength > CookieFile.Limit) return BadRequest("File too large. Maximum 256 KiB.");
+            var bytes = new byte[CookieFile.Limit + 1];
+            int size = await Request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, ct);
+            if (size > CookieFile.Limit) return BadRequest("File too large. Maximum 256 KiB.");
+            if (!accounts.Put(Owner, bytes.AsSpan(0, size))) return Forbid();
+            return NoContent();
+        }
+        catch (InvalidDataException e)
+        {
+            return BadRequest(e.Message == CookieFile.MissingLogin ? CookieFile.MissingLogin :
+                "Choose a Netscape cookies.txt file.");
+        }
+        catch (IOException) { return StatusCode(500); }
+        catch (UnauthorizedAccessException) { return StatusCode(500); }
+    }
+
+    [HttpDelete("account")]
+    public IActionResult Disconnect()
+    {
+        if (Owner == Guid.Empty) return Forbid();
+        try
+        {
+            accounts.Remove(Owner);
+            return NoContent();
+        }
+        catch (IOException) { return StatusCode(500); }
+        catch (UnauthorizedAccessException) { return StatusCode(500); }
+    }
 
     [HttpGet("admin/status"), Authorize(Policy = Policies.RequiresElevation)]
     public IActionResult Status()
@@ -63,27 +155,59 @@ public sealed class TrailerStreamController : ControllerBase
         catch (Exception) { return StatusCode(502); }
     }
 
-    [HttpGet("{id}")]
+    // Android TV allows 30 seconds for HTTP and 40 seconds to the first frame.
+    internal TimeSpan ResolveBudget { get; init; } = TimeSpan.FromSeconds(28);
+
+    [HttpGet("{id:length(11)}")]
     public async Task<IActionResult> Resolve(string id, [FromQuery] int maxHeight, [FromQuery] string codecs, CancellationToken ct)
     {
         if (Owner == Guid.Empty) return Forbid();
         if (!Resolver.Valid(id) || maxHeight <= 0 || string.IsNullOrWhiteSpace(codecs) || codecs.Length > 512)
             return BadRequest();
-        if (!Plugin.Configuration.Enabled) return StatusCode(503);
+        if (!enabled()) return StatusCode(503);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(ResolveBudget);
+        Account? account = null;
         try
         {
-            var trailer = await Plugin.Resolver.Get(id, ct);
+            Trailer trailer;
+            try { trailer = await resolver.Get(id, deadline.Token); }
+            catch (ToolException e) when (e.Reason != Failure.Other)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                account = accounts.Current(Owner);
+                if (account == null)
+                {
+                    var message = accounts.Allowed ? "This trailer needs a sign-in. No account is connected."
+                        : "This trailer needs a sign-in. Accounts are turned off.";
+                    accounts.Record(Owner, null, message);
+                    throw new ToolException(message);
+                }
+                // Let the last caller's process cleanup finish even if the HTTP deadline expires.
+                trailer = await resolver.Get(id, deadline.Token, account: account).WaitAsync(deadline.Token);
+                accounts.Record(Owner, account, "YouTube accepted the account.");
+            }
             if (trailer.Select(maxHeight, codecs) is not { } pair)
             {
                 lastResult = DateTime.UtcNow.ToString("u") + " No format this device can play";
                 return StatusCode(422);
             }
             lastResult = DateTime.UtcNow.ToString("u") + $" OK, {pair.Video.Height}p";
-            var token = Tickets.Issue(new(Owner, id, trailer, pair.Video, pair.Audio));
+            var token = Tickets.Issue(new(Owner, id, trailer, pair.Video, pair.Audio, account));
             return Contract(trailer, pair.Video, pair.Audio, id, token);
         }
-        catch (OperationCanceledException e) { Report(e); return StatusCode(504); }
-        catch (Exception e) { Report(e); return StatusCode(502); }
+        catch (OperationCanceledException e)
+        {
+            Report(e);
+            if (account != null) accounts.Record(Owner, account, Describe(e));
+            return StatusCode(504);
+        }
+        catch (Exception e)
+        {
+            Report(e);
+            if (account != null) accounts.Record(Owner, account, Describe(e));
+            return StatusCode(502);
+        }
     }
 
     internal static JsonResult Contract(Trailer trailer, Format v, Format? a, string id, string token) =>
@@ -99,21 +223,24 @@ public sealed class TrailerStreamController : ControllerBase
     {
         if (Owner == Guid.Empty) return Forbid();
         if (!Resolver.Valid(id) || kind is not ("video" or "audio") || token.Length != 64) return BadRequest();
-        if (!Plugin.Configuration.Enabled) return StatusCode(503);
+        if (!enabled()) return StatusCode(503);
         var session = Tickets.Lookup(Owner, id, token);
         var format = kind == "video" ? session?.Video : session?.Audio;
         if (session == null || format == null) return StatusCode(410);
         try
         {
-            await Proxy.Shared.Stream(HttpContext, format, async () =>
+            using var playback = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Account?.Revoked ?? default);
+            await proxy.Stream(HttpContext, format, async () =>
             {
-                var updated = await Plugin.Resolver.Get(id, ct, session.Trailer);
+                var updated = await resolver.Get(id, playback.Token, session.Trailer, session.Account);
                 return updated.Formats.First(f => f.Id == format.Id);
-            });
+            }, playback.Token);
         }
         catch (Exception e)
         {
             if (!ct.IsCancellationRequested) Report(e);
+            if (session.Account != null && e is ToolException)
+                accounts.Record(Owner, session.Account, Describe(e));
             if (Response.HasStarted || ct.IsCancellationRequested) HttpContext.Abort();
             else
             {

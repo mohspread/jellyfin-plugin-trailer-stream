@@ -32,6 +32,27 @@ Downloads and checksums rely on HTTPS and the upstream release accounts. They do
 
 To supply your own yt-dlp, enter an absolute path **inside the server**, save, then click **Update now**. This grants execution of that file as Jellyfin. You must secure it, verify it, keep it updated and provide a compatible EJS bundle. The JavaScript runtime remains managed. Clear the path, save and update to return to managed yt-dlp.
 
+## Experimental: YouTube accounts
+
+This feature is off by default. **YouTube’s terms still do not permit this access. YouTube may block accounts used this way. Use a spare account, never your main one.** Cookies can grant access to your account. Trust the server, its administrators, backups and any custom yt-dlp executable before enabling this.
+
+An administrator can enable **Allow YouTube accounts (experimental)** and save. Under **My YouTube account (experimental)**, the signed-in administrator can select a Netscape cookies.txt file and click **Connect** or **Remove** for their own Jellyfin user. Connected means a file is stored. It does not confirm that YouTube accepts it. Streaming has its own enable switch.
+
+Share the **Trailer Stream** settings link to `/TrailerStream/connect` under the server’s base URL. Open it over HTTPS and sign in with your own Jellyfin credentials. Follow the export steps on the page with a spare Google account allowed to watch 18+ videos. Choose the file and select **Connect**, then **Sign out**. Return to the same page and choose **Remove** to delete the stored file, even when accounts are off. Treat the export like a password and delete your local copy after connecting.
+
+The server tries anonymous playback first and shares that result across users. It remembers an anonymous sign-in, bot or age challenge for ten minutes. Only those challenges trigger one retry with the caller’s own connected account. Other failures and incompatible formats never trigger a retry with cookies. Both attempts and queue time share a 28-second deadline to fit Android TV’s 30-second HTTP timeout. Playback refreshes keep the original mode.
+
+Each signed-in user can use these endpoints over HTTPS with their usual Jellyfin authentication header. Keep request bodies out of logs. No user ID parameter is accepted for choosing another account.
+
+* `GET /TrailerStream/account` returns only `{"allowed":true,"connected":false}` with the current boolean values.
+* `GET /TrailerStream/result` returns your last account result since startup or a null result.
+* `PUT /TrailerStream/account` replaces your file. Send the raw UTF-8 text as `text/plain`, up to 256 KiB. Only unexpired cookies for youtube.com and its subdomains are retained. Session cookies without a future expiry and other domains including google.com are discarded. Following [yt-dlp’s authentication check](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_base.py), the file must include `LOGIN_INFO` and one of `SAPISID`, `__Secure-1PAPISID` or `__Secure-3PAPISID` for www.youtube.com. Malformed or incomplete exports give 400. Uploads while disabled give 403.
+* `DELETE /TrailerStream/account` removes your file even when disabled. Successful changes return 204.
+
+Files are stored **unencrypted** in the plugin data folder under `accounts/` (0700), named by Jellyfin user GUID without dashes (0600). Keep this Linux volume private. Account storage requires Linux x64 or arm64 with `/proc/self/fd` available. Deleting a Jellyfin user triggers file removal. Turning accounts off immediately stops their use and leaves files in place until removed. Re-enabling allows stored accounts to be used again.
+
+Each signed-in extraction uses a private temporary copy. Only a successful run can refresh the stored cookies. Failures do not retry anonymously. As a precaution, extraction fails if a cookie value of 16 or more characters appears in the title, codec or media URL. The media proxy sends no cookies. Replacing or removing an account invalidates its cached resolutions and playback handles.
+
 ## Client API
 
 Send Jellyfin authentication headers to the server on every request. Append returned paths to the server’s configured base URL, retaining any reverse-proxy prefix. Treat the paths as private and avoid logging them.
@@ -59,7 +80,7 @@ Send Jellyfin authentication headers to the server on every request. Append retu
 
 * Fetch each path with `GET`. Merge separate audio and video on the client. A combined file has `"audio": null`. Handles are random, user- and ID-bound, held in memory for up to 15 minutes, and lost on restart.
 * The proxy accepts a single byte range (including suffix and open-ended ranges). It requests at most 4 MiB per upstream range, copies through a 64 KiB buffer, rejects redirects, and accepts HTTPS subdomains of `googlevideo.com` only. It never forwards Jellyfin credentials. An expired upstream URL can be refreshed once per request.
-* The resolver runs at most two yt-dlp processes concurrently, shares work by ID, limits each run to 25 seconds and caches results until shortly before expiry.
+* The resolver runs at most two yt-dlp processes concurrently, shares work by ID and account, limits each run to 25 seconds and caches results until shortly before expiry.
 * Administrator endpoints are `GET /TrailerStream/admin/status` and `POST /TrailerStream/admin/update`. Settings use Jellyfin’s administrator plugin configuration API.
 
 ## Troubleshooting
@@ -70,7 +91,7 @@ Send Jellyfin authentication headers to the server on every request. Append retu
 * **410 or 416** — Resolve again for a fresh handle, or send a valid single range.
 * **422** — No compatible pair or combined format was available. Check the height limit and include supported audio codecs.
 * **Trailers fall back to YouTube** — Open the plugin settings. “Last trailer” shows why the most recent one failed.
-* **503** — Check that streaming is enabled. **502 or 504** — Check installed versions and network access. YouTube may block the server or require sign-in. Stop and use the client’s fallback. The plugin supplies no cookies or account credentials.
+* **503** — Check that streaming is enabled. **502 or 504** — Check installed versions and network access. YouTube may block the server or require sign-in. Stop and use the client’s fallback. The default configuration supplies no cookies or account credentials.
 
 ## Build and publish
 
