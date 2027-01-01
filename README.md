@@ -81,6 +81,7 @@ Send Jellyfin authentication headers to the server on every request. Append retu
 * Fetch each path with `GET`. Merge separate audio and video on the client. A combined file has `"audio": null`. Handles are random, user- and ID-bound, held in memory for up to 15 minutes, and lost on restart.
 * The proxy accepts a single byte range (including suffix and open-ended ranges). It requests at most 4 MiB per upstream range, copies through a 64 KiB buffer, rejects redirects, and accepts HTTPS subdomains of `googlevideo.com` only. It never forwards Jellyfin credentials. An expired upstream URL can be refreshed once per request.
 * The resolver runs at most two yt-dlp processes concurrently, shares work by ID and account, limits each run to 25 seconds and caches results until shortly before expiry.
+* `GET /TrailerStream/search?name=Heat&year=1995&series=false` returns up to four other copies as `{"ids":["…"]}`, best match first. Use it when a known trailer is restricted. It searches YouTube without an account and skips reviews, fan edits, other titles and other years. `year` is optional.
 * Administrator endpoints are `GET /TrailerStream/admin/status` and `POST /TrailerStream/admin/update`. Settings use Jellyfin’s administrator plugin configuration API.
 
 ## Troubleshooting
@@ -91,7 +92,7 @@ Send Jellyfin authentication headers to the server on every request. Append retu
 * **410 or 416** — Resolve again for a fresh handle, or send a valid single range.
 * **422** — No compatible pair or combined format was available. Check the height limit and include supported audio codecs.
 * **Trailers fall back to YouTube** — Open the plugin settings. “Last trailer” shows why the most recent one failed.
-* **503** — Check that streaming is enabled. **502 or 504** — Check installed versions and network access. YouTube may block the server or require sign-in. Stop and use the client’s fallback. The default configuration supplies no cookies or account credentials.
+* **503** — Check that streaming is enabled and tools are installed. YouTube may also have blocked the whole server as a bot, so another video would not help. **502** — This video failed, and another copy may work. **504** — Check installed versions and network access. YouTube may block the server or require sign-in. Stop and use the client’s fallback. The default configuration supplies no cookies or account credentials.
 
 ## Build and publish
 

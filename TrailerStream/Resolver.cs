@@ -179,6 +179,14 @@ internal sealed class Resolver(Func<string, string?, CancellationToken, Task<Tra
 
     readonly Dictionary<(string Id, Account? Account), Entry> entries = new();
     static readonly SemaphoreSlim Slots = new(2);
+    // Searches share the limit on concurrent processes.
+    public static async Task<T> Limited<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        await Slots.WaitAsync(ct);
+        try { return await work(); }
+        finally { Slots.Release(); }
+    }
+
     public static bool Valid(string id) => Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{11}\z");
 
     public static async Task<Trailer> Extract(Toolset tools, string id, CancellationToken ct, string? cookies = null)

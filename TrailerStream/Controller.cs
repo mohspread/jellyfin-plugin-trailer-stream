@@ -178,10 +178,10 @@ public sealed class TrailerStreamController : ControllerBase
                 account = accounts.Current(Owner);
                 if (account == null)
                 {
-                    var message = accounts.Allowed ? "This trailer needs a sign-in. No account is connected."
-                        : "This trailer needs a sign-in. Accounts are turned off.";
+                    var message = (e.Reason == Failure.Bot ? "YouTube blocked this server as a bot. " : "This trailer needs a sign-in. ") +
+                        (accounts.Allowed ? "No account is connected." : "Accounts are turned off.");
                     accounts.Record(Owner, null, message);
-                    throw new ToolException(message);
+                    throw new ToolException(message, e.Reason);
                 }
                 // Let the last caller's process cleanup finish even if the HTTP deadline expires.
                 trailer = await resolver.Get(id, deadline.Token, account: account).WaitAsync(deadline.Token);
@@ -206,8 +206,26 @@ public sealed class TrailerStreamController : ControllerBase
         {
             Report(e);
             if (account != null) accounts.Record(Owner, account, Describe(e));
-            return StatusCode(502);
+            // 502 concerns this video only. 503 means that another video would fail too.
+            return StatusCode(e is InvalidOperationException or ToolException { Reason: Failure.Bot } ? 503 : 502);
         }
+    }
+
+    internal Func<string, int?, bool, CancellationToken, Task<string[]>> Find { get; init; } = (name, year, series, ct) =>
+        Resolver.Limited(() => Search.Run(Plugin.Tools.Active ?? throw new InvalidOperationException(), name, year, series, ct), ct);
+
+    [HttpGet("search")]
+    public async Task<IActionResult> OtherCopies([FromQuery] string name, [FromQuery] int? year, [FromQuery] bool series, CancellationToken ct)
+    {
+        if (Owner == Guid.Empty) return Forbid();
+        if (string.IsNullOrWhiteSpace(name) || name.Length > Search.MaxName || year is < 1870 or > 2200) return BadRequest();
+        if (!enabled()) return StatusCode(503);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(ResolveBudget);
+        try { return new JsonResult(new { ids = await Find(name, year, series, deadline.Token) }, JsonOptions); }
+        catch (OperationCanceledException) { return StatusCode(504); }
+        catch (InvalidOperationException) { return StatusCode(503); }
+        catch (Exception) { return StatusCode(502); }
     }
 
     internal static JsonResult Contract(Trailer trailer, Format v, Format? a, string id, string token) =>
