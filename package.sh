@@ -8,29 +8,34 @@ from datetime import datetime, timezone
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from hashlib import md5
 import json
-import xml.etree.ElementTree as ET
+import subprocess
 
-project = ET.parse('TrailerStream/TrailerStream.csproj')
-version = project.findtext('.//Version')
-abi = project.find(".//PackageReference[@Include='Jellyfin.Controller']").get('Version') + '.0'
-archive = Path(f'TrailerStream_{version}.zip')
-with ZipFile(archive, 'w', compression=ZIP_DEFLATED) as z:
-    for file in (Path('TrailerStream/bin/Release/net10.0/TrailerStream.dll'), Path('LICENSE')):
-        z.writestr(ZipInfo(file.name), file.read_bytes(), compress_type=ZIP_DEFLATED)
-manifest = [{
-    'guid': 'e0f6240d-8016-4183-9aaa-18826419106a',
-    'name': 'Trailer Stream',
-    'description': 'Streams YouTube trailers through Jellyfin. Downloads external executables. YouTube terms do not permit this access.',
-    'overview': 'Authenticated, on-demand trailer streams for Linux servers.',
-    'owner': 'mohspread', 'category': 'General',
-    'versions': [{
-        'version': version, 'targetAbi': abi,
+manifest_path = Path('manifest.json')
+manifest = json.loads(manifest_path.read_text())
+versions = {entry['version']: entry for entry in manifest[0]['versions']}
+for framework in ('net9.0', 'net10.0'):
+    properties = json.loads(subprocess.check_output([
+        'dotnet', 'msbuild', 'TrailerStream', f'-p:TargetFramework={framework}',
+        '-getProperty:Version', '-getProperty:JellyfinVersion'
+    ]))['Properties']
+    version = properties['Version']
+    if version in versions:
+        # Installed servers rely on the published checksum: raise the version instead of replacing a release.
+        print(version, 'already published, unchanged')
+        continue
+    archive = Path(f'TrailerStream_{version}.zip')
+    with ZipFile(archive, 'w', compression=ZIP_DEFLATED) as z:
+        for file in (Path(f'TrailerStream/bin/Release/{framework}/TrailerStream.dll'), Path('LICENSE')):
+            z.writestr(ZipInfo(file.name), file.read_bytes(), compress_type=ZIP_DEFLATED)
+    versions[version] = {
+        'version': version, 'targetAbi': properties['JellyfinVersion'] + '.0',
         'sourceUrl': f'https://raw.githubusercontent.com/mohspread/jellyfin-plugin-trailer-stream/main/{archive}',
         'checksum': md5(archive.read_bytes(), usedforsecurity=False).hexdigest(),
         'timestamp': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-        'changelog': 'Initial release.'
-    }]
-}]
-Path('manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-print(archive, manifest[0]['versions'][0]['checksum'])
+        'changelog': f"For Jellyfin {properties['JellyfinVersion']} and later."
+    }
+    print(archive, versions[version]['checksum'])
+manifest[0]['versions'] = sorted(
+    versions.values(), key=lambda entry: tuple(map(int, entry['version'].split('.'))), reverse=True)
+manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
 PY

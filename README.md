@@ -1,4 +1,4 @@
-# Trailer Stream for Jellyfin 12
+# Trailer Stream for Jellyfin 10.11 and 12
 
 Trailer Stream lets a compatible client play a YouTube trailer through your Jellyfin server. The server resolves the video and forwards small chunks as the player reads or seeks. It saves no media file and makes no playback or watch-history updates. This repository contains the server plugin only.
 
@@ -14,7 +14,9 @@ Trailer Stream lets a compatible client play a YouTube trailer through your Jell
 3. Open the plugin settings. Click **Update now** and wait for both installed versions to appear. Then check **Enable streaming** and **Save**.
 4. Use a client that implements the trailer endpoints below. Installing the plugin does not add playback controls to Jellyfin Web.
 
-Alternatively, extract the supplied ZIP into a new `Trailer Stream_1.0.0.0` directory under Jellyfin’s plugins directory and restart.
+Jellyfin offers the right version by itself: 0.9.x for Jellyfin 10.11 and 1.x for Jellyfin 12. Jellyfin 10.10 and older are not supported.
+
+Alternatively, extract the matching ZIP into a new `Trailer Stream_<version>` directory under Jellyfin’s plugins directory and restart.
 
 ## Server requirements and downloads
 
@@ -72,7 +74,7 @@ Send Jellyfin authentication headers to the server on every request. Append retu
 
 ## Build and publish
 
-Use .NET 10, Bash and Python 3. The project targets [Jellyfin.Controller 12.0.0](https://www.nuget.org/packages/Jellyfin.Controller/12.0.0), the first stable 12.x package.
+Use .NET 10, Bash and Python 3. The project builds for Jellyfin 10.11 (.NET 9) and Jellyfin 12 (.NET 10) from the same source. Running the .NET 9 tests needs the .NET 9 runtime, or `DOTNET_ROLL_FORWARD=Major`.
 
 ```sh
 dotnet build -c Release
@@ -82,7 +84,7 @@ dotnet test -c Release --filter 'Category!=Live'
 
 The optional `Category=Live` test requires a fresh private directory in `TRAILER_LIVE_DIR`. It installs tools there, resolves one Inception trailer and requests 1 KiB only on success. Run it only with permission. Stop on sign-in or bot checks.
 
-The ZIP contains the plugin DLL with embedded settings and the license. The script generates `manifest.json` with the MD5 checksum [required by Jellyfin](https://github.com/jellyfin/jellyfin/blob/6c073e19ddf604b2369c638716164fdab4c952dc/Emby.Server.Implementations/Updates/InstallationManager.cs). Commit the ZIP and manifest together on the main branch, which is where `sourceUrl` points. In a fork, change the owner and repository in `package.sh` first.
+The ZIP contains the plugin DLL with embedded settings and the license. The script adds new versions to `manifest.json`, never replacing a published one, with the MD5 checksum [required by Jellyfin](https://github.com/jellyfin/jellyfin/blob/6c073e19ddf604b2369c638716164fdab4c952dc/Emby.Server.Implementations/Updates/InstallationManager.cs). Commit the ZIPs and manifest together on the main branch, which is where `sourceUrl` points. In a fork, change the owner and repository in `package.sh` first.
 
 ## License
 
